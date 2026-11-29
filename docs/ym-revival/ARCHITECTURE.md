@@ -2,7 +2,7 @@
 
 > Tài liệu kỹ thuật đi kèm [README.md](./README.md) (kế hoạch tổng) và [FEATURES.md](./FEATURES.md) (kiểm kê tính năng).
 > Đối tượng đọc: dev backend/mobile/web, DevOps, QA, PO.
-> Trạng thái: **bản nháp v0.1 (29/11/2026)**, cần review sau POC ở Phase 0.
+> Trạng thái: **bản nháp v0.2 (29/11/2026)**, cần review sau POC ở Phase 0.
 
 ---
 
@@ -13,7 +13,7 @@
 3. **Một giao thức, bốn client.** Giao thức định nghĩa bằng **Protobuf**, sinh code cho TypeScript (server, web, desktop), Kotlin (Android), Swift (iOS). Không client nào tự chế format.
 4. **Modular monolith trước, microservices sau.** Ban đầu chỉ tách theo đặc tính scale: *giữ kết nối*, *worker nền*, *media*. Mọi logic nghiệp vụ là module trong cùng một codebase TypeScript.
 5. **Phần khó thì dùng đồ đã được kiểm chứng:** PostgreSQL, Redis/Valkey, LiveKit (voice/video), coturn, object storage chuẩn S3. Không tự viết SFU, không tự viết database.
-6. **Dữ liệu người dùng lưu tại Việt Nam** (xem README §6). Toàn bộ production chạy trên cloud đặt tại VN.
+6. **Dữ liệu người dùng lưu tại Việt Nam** (xem README §6). Toàn bộ production chạy trên cloud đặt tại VN. Log hệ thống giữ ≥ 12 tháng.
 7. **Chi phí trên mỗi user phải thấp**, vì doanh thu chủ yếu là IAA ở thị trường VN. Mục tiêu hạ tầng lõi (chưa tính media và OTP) **< $0.02/DAU/tháng**.
 
 ---
@@ -71,7 +71,7 @@
 
 | Module | Trách nhiệm |
 |---|---|
-| `auth` | Better Auth (có sẵn trong repo), cộng plugin: OTP số điện thoại, OIDC "Đăng nhập bằng Yahoo" (plugin genericOAuth), 2FA TOTP. Access token 15 phút, refresh token theo thiết bị |
+| `auth` | Better Auth (có sẵn trong repo), cộng plugin: OTP số điện thoại, OIDC "Đăng nhập bằng Yahoo" (plugin genericOAuth), 2FA TOTP; adapter xác thực VNeID (Phase 4). Access token 15 phút, refresh token theo thiết bị |
 | `account` | Profile, avatar, nick (handle), **claim nick Yahoo cũ** (§6), xóa tài khoản / xuất dữ liệu |
 | `roster` | Buddy list, nhóm, lời mời kết bạn (cần đồng ý), ignore list, stealth từng người, alias |
 | `presence` | Trạng thái, tâm trạng, ẩn nick, idle, fan-out (§4.4) |
@@ -261,6 +261,7 @@ Nội dung tin nhắn là một mảng các span:
 - **Instance:** `Hà Nội:1..n` tự mở khi đầy, đúng kiểu đánh số ngày xưa.
 - **Broadcast:** pub/sub theo phòng. Danh sách thành viên giữ trong Redis.
 - **Voice trong phòng:** room LiveKit, hai chế độ mic: *bấm để nói* và *rảnh tay*. Phòng đông thì có hàng chờ phát biểu.
+- **Pháp lý:** phòng chat là tính năng mạng xã hội. Chỉ mở khi đã có giấy phép thiết lập mạng xã hội và luồng xác thực đã đáp ứng yêu cầu định danh điện tử (README §6).
 - **Moderation** (điều kiện bắt buộc trước khi mở phòng):
   - Bắt buộc đã xác thực số điện thoại; tài khoản mới không được gửi link.
   - Slow mode, tự mute khi bị report vượt ngưỡng.
@@ -314,7 +315,12 @@ entitlements(user_id, sku, source, purchase_token, starts_at, expires_at, state)
 **Mục tiêu:** người từng dùng YM lấy lại **đúng nick cũ** và có huy hiệu "Nick gốc".
 
 **Cách xác minh (song song hai cách):**
-- **A — "Đăng nhập bằng Yahoo" (OAuth 2.0 / OpenID Connect):** đọc email đã xác minh từ id_token (`ten_nick@yahoo.com`, `@yahoo.com.vn`, `@ymail.com`, `@rocketmail.com`). Lấy phần trước `@` làm `legacy_id`. Cần đăng ký app với Yahoo; điều kiện cụ thể xem README §6.
+- **A — "Đăng nhập bằng Yahoo" (OAuth 2.0 / OpenID Connect):**
+  - Tạo app trên developer.yahoo.com: bật quyền OpenID Connect *Email* và *Profile*, khai redirect URL HTTPS.
+  - Xin scope `openid profile email`, rồi đọc `email` và `email_verified` từ id_token (hoặc endpoint userinfo).
+  - Chỉ chấp nhận khi `email_verified = true` và domain thuộc nhóm Yahoo (`yahoo.com`, `yahoo.com.vn`, `ymail.com`, `rocketmail.com`). `legacy_id` là phần trước `@`.
+  - Triển khai bằng plugin genericOAuth của Better Auth, đọc discovery document OIDC của Yahoo.
+  - ⚠︎ Kiểm tra trạng thái dịch vụ năm 2026 trong spike Phase 0 (README §6.6).
 - **B — OTP qua email:** gửi mã 6 số tới `<nick>@yahoo.com` (hoặc domain user chọn). Ai đọc được hộp thư đó thì sở hữu nick. Cách này không phụ thuộc vào việc Yahoo duyệt app.
 
 **Lưu trữ:** chỉ lưu `legacy_id`, `legacy_domain`, phương thức và thời điểm xác minh. **Không lưu** token Yahoo.
@@ -322,7 +328,7 @@ entitlements(user_id, sku, source, purchase_token, starts_at, expires_at, state)
 **Xung đột và chính sách (PO + luật sư chốt):**
 - Cùng nick ở hai domain (`abc@yahoo.com` và `abc@yahoo.com.vn`): ai xác minh trước lấy `abc`, người sau nhận `abc.vn` + huy hiệu. Hoặc bỏ phiếu ưu tiên `yahoo.com`.
 - Trước ngày launch, **chỉ nick đã xác minh mới được giữ chỗ**. Sau launch, nếu nick đã bị người chưa xác minh lấy mất, chủ nick gốc được **đòi lại trong 12 tháng đầu**, có báo trước cho người đang giữ. Điều này ghi rõ trong Điều khoản sử dụng.
-- **Rủi ro:** Yahoo từng thu hồi và cấp lại ID không hoạt động, nên người giữ email hiện tại chưa chắc là người dùng YM ngày xưa. Chấp nhận rủi ro này và có quy trình khiếu nại.
+- **Rủi ro:** từ 15/07/2013, Yahoo thu hồi và cấp lại các ID không dùng ≥ 12 tháng. Vì vậy người đang giữ email chưa chắc là người dùng YM ngày xưa. Chính sách hiện nay không cấp lại username đã xóa vĩnh viễn. Chấp nhận rủi ro này và có quy trình khiếu nại.
 
 **Chống lạm dụng:** rate limit OTP theo IP/thiết bị/nick; cấm giữ hàng loạt; nick "đẹp" ngắn (≤ 3 ký tự) để riêng, không cho claim tự do.
 
@@ -333,8 +339,8 @@ entitlements(user_id, sku, source, purchase_token, starts_at, expires_at, state)
 **Vì sao đáng làm:** rất nhiều người còn ổ cứng hoặc máy cũ chứa thư mục archive của YM. Mở lại được tin nhắn năm 2009 là "khoảnh khắc wow" mạnh nhất của sản phẩm. Đây là dữ liệu của chính user, nên không có vấn đề bản quyền.
 
 **Luồng:**
-1. App desktop dò các đường dẫn mặc định của YM, hoặc cho user chọn thư mục (ổ cứng cũ, file backup).
-2. Đọc cấu trúc `Profiles/<nick>/Archive/Messages/<nick_bạn>/*.dat` rồi giải mã theo đặc tả ở §7.1.
+1. App desktop dò các đường dẫn mặc định của YM (§7.1), hoặc cho user chọn thư mục (ổ cứng cũ, file backup).
+2. Đọc `Profiles/<nick>/Archive/` (gồm `Messages`, `Conferences`, `Mobile Messages`) rồi giải mã theo đặc tả ở §7.1.
 3. Ghi vào **SQLite local** trong thư mục dữ liệu của app → màn hình **"Nhật ký chat cũ"**: duyệt theo bạn và ngày, tìm kiếm, xuất HTML/TXT.
 4. **Tìm lại bạn cũ:** tên các thư mục con chính là danh sách người từng chat. Client đối chiếu với nick đã claim theo kiểu **k-anonymity**: gửi 5 ký tự đầu của SHA-256(nick), server trả các hậu tố khớp, client tự so. Server **không biết** toàn bộ danh sách bạn của user.
 5. Người chưa có tài khoản: user **tự bấm** "Mời" thì gửi một email mời duy nhất tới `<nick>@yahoo.com` (tuân thủ luật chống thư rác, có link từ chối nhận).
@@ -343,7 +349,34 @@ entitlements(user_id, sku, source, purchase_token, starts_at, expires_at, state)
 
 ### 7.1 Đặc tả định dạng .dat
 
-> Điền chi tiết ở bước spike Phase 0, kèm bộ file mẫu thật (xin từ người trong team) và unit test. Tóm tắt từ các nguồn công khai nằm ở README §6.
+> Tổng hợp từ mã nguồn của 4 decoder mở và một nghiên cứu pháp y năm 2011 (nguồn ở README Phụ lục B). **Chưa kiểm bằng file thật**: spike Phase 0 phải xin vài bộ archive thật từ người trong công ty để làm test vector.
+
+**Vị trí file:**
+- Windows XP: `C:\Program Files\Yahoo!\Messenger\Profiles\<nick>\Archive\Messages\<nick_bạn>\YYYYMMDD-<nick>.dat`
+- Vista/7: UAC chuyển hướng ghi sang `C:\Users\<user>\AppData\Local\VirtualStore\Program Files (x86)\Yahoo!\Messenger\Profiles\...` (máy 32-bit là `Program Files`).
+- Cùng cấp với `Messages` còn có `Conferences` và `Mobile Messages`.
+
+**Một file là chuỗi các record. Mỗi record gồm:**
+
+| Byte | Kiểu | Ý nghĩa |
+|---|---|---|
+| 0–3 | uint32 little-endian | Unix timestamp |
+| 4–7 | uint32 little-endian | Chưa rõ (thường được gọi là "type"; mọi decoder đều bỏ qua) |
+| 8–11 | uint32 little-endian | Chiều gửi: 0 = chủ máy gửi, khác 0 = bạn gửi |
+| 12–15 | uint32 little-endian | Độ dài nội dung N |
+| 16 … 16+N−1 | bytes | Nội dung, XOR từng byte với nick của chủ máy (nick lặp lại làm khóa) |
+| 4 byte tiếp theo | — | Trailer, chưa rõ ý nghĩa, bỏ qua |
+
+**Ghi chú khi parse:**
+- Record có N = 0 rất phổ biến; một decoder coi đó là "bắt đầu hội thoại".
+- Nội dung sau khi giải mã còn mã định dạng (escape code) và thẻ `<font>`. Chuyển chúng sang span (§4.6), để tin cũ hiện đúng màu chữ ngày xưa.
+- **Encoding:** UTF-8 hoặc Windows-1252. Với tiếng Việt, thêm heuristic phát hiện VNI/TCVN3 (thời đó nhiều người gõ bằng font VNI/TCVN3) rồi chuyển sang Unicode.
+- **Khác biệt giữa các bản:** chưa thấy tài liệu nào nói về khác biệt ở mức byte giữa bản 8, 9 và 10. Bản 11 thêm lưu lịch sử trên server; ⚠︎ chưa rõ bản 11 còn ghi `.dat` trên máy hay không.
+- **Decoder tham khảo** (kiểm tra license trước khi dùng lại code):
+  - alexandrujuncu/yahoo-messenger-decoder (Python)
+  - wizardstein/ymarchive.chat (chạy trên trình duyệt, MIT)
+  - cristi8/ym-log-decoder (C)
+  - dino001/YourDecoder (C#, port của Yammy)
 
 Yêu cầu cho package `ym-archive`:
 - Parser chạy được ở cả TS (web/desktop) và Rust (vỏ Tauri, khi cần quét nhanh nhiều GB).
@@ -390,7 +423,17 @@ Yêu cầu cho package `ym-archive`:
 
 **Hai khoản biến đổi lớn nhất (theo dõi riêng):**
 - **Băng thông media.** Ví dụ: 5% DAU gọi video 10 phút/ngày, đi qua SFU khoảng 4 Mbps/cuộc, ra khoảng 90 TB/tháng ở mốc 200k DAU. Giá có thể chênh từ **vài trăm tới vài nghìn USD/tháng** tùy nhà cung cấp. Chuyển 1:1 sang P2P giảm phần lớn con số này.
-- **SMS OTP** để xác thực số điện thoại (bắt buộc theo luật, xem README §6). Đơn giá OTP nhân số đăng ký mới. Giảm bằng OTP qua Zalo ZNS hoặc flash call khi được phép, và rate limit chặt.
+- **OTP xác thực số điện thoại** (bắt buộc theo luật, README §6):
+
+  | Kênh | Giá tham khảo |
+  |---|---|
+  | SMS brandname | khoảng ₫650–950/tin (Viettel khoảng 785, MobiFone/VinaPhone khoảng 820, Vietnamobile khoảng 1.600), cộng phí đăng ký brandname theo từng nhà mạng |
+  | Zalo ZNS | khoảng ₫250–440/tin ⚠︎ (chưa có bảng giá chính thức 2026) |
+  | Firebase Phone Auth | khoảng $0,13/SMS cho VN, **đắt gấp 4–10 lần**, không dùng cho thị trường VN |
+
+  - Ví dụ: 500k đăng ký × 1,3 tin/lượt (tính cả gửi lại) ≈ ₫550 triệu qua SMS, ≈ ₫230 triệu qua ZNS.
+  - Cách làm: **ưu tiên ZNS, fallback SMS**. ZNS là kênh của đối thủ, nên luôn phải có fallback.
+  - Rate limit chặt; chỉ gửi OTP lại khi đăng nhập trên thiết bị mới.
 
 ---
 
