@@ -34,7 +34,7 @@
    |---|---|---|
    | 0 | 12/2026 | Validate bằng landing "giữ nick", rồi **gate** |
    | 1 | 01–03/2027 | MVP chat 1:1 "như 2008" trên Android, iOS, Web, Windows → closed beta |
-   | 2 | 04–05/2027 | Chat đầy đủ như YM 9/10, cộng import archive |
+   | 2 | 04–06/2027 | Chat đầy đủ như YM 9/10, cộng import archive |
    | 3 | 06–07/2027 | Gọi thoại, video, webcam → **public launch 17/07/2027, tròn 9 năm ngày YM đóng cửa** |
    | 4 | 08–10/2027 | Phòng chat, voice room, bảng tin tâm trạng. Chỉ mở khi đã có giấy phép mạng xã hội và hệ thống kiểm duyệt đã sẵn sàng |
 
